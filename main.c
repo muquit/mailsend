@@ -227,7 +227,8 @@ static int check_attachment_list(Sll *list,const char *what)
     return(err ? -1 : 0);
 }
 
-static int check_all_for_crlf(char *from,char *sub,char *smtp_server,
+static int check_all_for_crlf(char *from,char *to,char *cc,char *bcc,
+                              char *sub,char *smtp_server,
                               char *helo_domain,char *rt,char *rrr,
                               char *return_path_addr)
 {
@@ -239,6 +240,14 @@ static int check_all_for_crlf(char *from,char *sub,char *smtp_server,
         err = 0;
 
     err |= check_no_crlf(from,"the sender address (-f)");
+    /*
+    ** the original -t/-cc/-bc strings are written into the To:/Cc: headers
+    ** as they are. The address list below is split at white space, so a
+    ** CR/LF would not be seen there.
+    */
+    err |= check_no_crlf(to,"the recipient addresses (-t)");
+    err |= check_no_crlf(cc,"the Cc addresses (-cc)");
+    err |= check_no_crlf(bcc,"the Bcc addresses (-bc)");
     err |= check_no_crlf(sub,"the subject (-sub)");
     err |= check_no_crlf(smtp_server,"the SMTP server name (-smtp)");
     err |= check_no_crlf(helo_domain,"the domain (-d)");
@@ -1502,8 +1511,8 @@ int main(int argc,char **argv)
     }
 
     /* reject CR/LF (header/command injection) */
-    if (check_all_for_crlf(from,sub,smtp_server,helo_domain,rt,rrr,
-                           return_path_addr) != 0)
+    if (check_all_for_crlf(from,save_to,save_cc,save_bcc,sub,smtp_server,
+                           helo_domain,rt,rrr,return_path_addr) != 0)
     {
         rc = 1;
         goto ExitProcessing;
