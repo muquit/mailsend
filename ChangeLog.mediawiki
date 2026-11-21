@@ -1,4 +1,16 @@
 __TOC__
+===Unreleased (security fixes)===
+''Security fixes by Markus Debus, CITRO Computer (m.debus@citro-computer.de), created with the help of the AI assistant Claude (Anthropic).''
+* The server certificate is verified now for -ssl and -starttls (before, any certificate was accepted, which allowed man-in-the-middle attacks). The host name / IP address in the certificate is checked and SNI is sent. CA certificates: on Windows (OpenSSL >= 3.2) the Windows certificate store, otherwise the OpenSSL default paths. New options <code>-cafile file.pem</code> (use these CA certificates) and <code>-no-verify</code> (skip the check, insecure).
+* -starttls is mandatory now: if the server does not offer STARTTLS, rejects it or the TLS handshake fails, mailsend aborts instead of continuing in plain text with AUTH and the mail (downgrade attack). EHLO is always used with -starttls, so a greeting without "ESMTP" no longer disables STARTTLS silently.
+* After STARTTLS the capabilities of the unencrypted EHLO are discarded and EHLO is sent again over the encrypted connection (RFC 3207, section 4.2).
+* -ssl: a failed TLS handshake aborts now (before, the error was ignored and mailsend continued on the unencrypted socket).
+* Dot-stuffing (RFC 5321, section 4.5.2): a line starting with "." in the message body is sent as "..". Before, a line "." in a body file ended the mail early and the rest was executed by the server as SMTP commands.
+* Bare LF in the message body is sent as CRLF (RFC 5321, section 2.3.8), so that the end of the mail can not be interpreted differently by the server ("SMTP smuggling").
+* Reading the message from stdin: fixed a one byte stack buffer overflow for lines of 1022 or more characters. Only a line consisting of a single "." ends the input (before, any line starting with "." silently truncated the message).
+* Credentials are no longer written to the verbose output / log file: AUTH LOGIN password, AUTH PLAIN, the CRAM-MD5 response and the HMAC-MD5 digest (the latter two allow offline password guessing together with the challenge).
+* CR/LF in values from the command line (addresses, subject, names, custom headers, attachment parameters, NOTIFY_RCPT ...) is rejected (header and SMTP command injection).
+* DATA: a missing reply to DATA is an error now.
 ===1.20b2===
 * Change Content-type to Content-Type. According to RFC, mail headers are not case sensitive. However, some servers wrongly think they are. MailHog thinks Content-type is not valid and fails to detect MIME parts.
 '''Jan-10-2019'''

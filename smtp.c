@@ -154,56 +154,31 @@ int read_smtp_line(void)
     return(rc);
 }
 
-int smtp_start_tls(int sfd)
+/*
+** Send STARTTLS and do the TLS handshake (with certificate check). On success
+** all server capabilities learned so far are discarded, the caller must send
+** EHLO again (RFC 3207, section 4.2).
+** returns 0 on success, -1 on failure
+*/
+int smtp_start_tls(SOCKET sfd,const char *host)
 {
     int
         rc=(-1);
-#ifdef HAVE_OPENSSL
-    SSL
-        *ssl=NULL;
-#endif /* HAVE_OPENSSL */
     memset(buf,0,sizeof(buf));
     (void) snprintf(buf,sizeof(buf)-1,"%s\r\n","STARTTLS");
     showVerbose("[C] %s",buf);
     msock_puts(buf);
     rc=read_smtp_line();
-    if (smtp_code != 220)
+    if (rc != 0 || smtp_code != 220)
     {
-        errorMsg("Unknown STARTTLS response code %d\n",smtp_code);
+        errorMsg("STARTTLS rejected by server: '%d %s'",smtp_code,smtp_line);
         return(-1);
     }
-#ifdef HAVE_OPENSSL
-    ssl=msock_get_ssl();
-    if (ssl)
+    rc=tls_handshake(sfd,host);
+    if (rc == 0)
     {
-        if (!SSL_set_fd(ssl,sfd))
-        {
-            errorMsg("failed to set socket to SSL\n");
-            return(-1);
-        }
-        /* must set back to msock's static */
-        msock_set_ssl(ssl);
-        rc=SSL_connect(ssl);
-        if (rc < 1)
-        {
-            errorMsg("SSL connection failed\n");
-            ERR_print_errors_fp(stderr);
-            return(-1);
-        }
-        print_cert_info(ssl);
-        /* tell msock everything is ssl after that */
-        msock_turn_ssl_on();
-        rc=0;
+        clear_server_caps();
     }
-    else
-    {
-        errorMsg("Could not start STARTTLS, SSL not initialized properly");
-        rc=(-1);
-    }
-#else
-    errorMsg("Not Compiled with OpenSSL, will not try STARTTLS");
-    rc=(-1);
-#endif /*HAVE_OPENSSL */
     return(rc);
 }
 
@@ -356,14 +331,13 @@ static int smtp_DATA(void)
     showVerbose("[C] DATA\r\n");
 
     rc=read_smtp_line();
-    if (rc == 0)
+    if (rc != 0 || smtp_code != 354)
     {
-        if (smtp_code != 354)
-        {
-            errorMsg("DATA failed: '%d %s'\n",smtp_code,smtp_line);
-            return(-1);
-        }
+        errorMsg("DATA failed: '%d %s'\n",smtp_code,smtp_line);
+        return(-1);
     }
+    /* until the end of the mail: dot-stuffing and CRLF line endings */
+    msock_set_data_mode(1);
     return(0);
 }
 
@@ -374,6 +348,8 @@ int smtpEom(int sfd)
     int
         rc;
 
+    /* the terminating dot must NOT be stuffed */
+    msock_set_data_mode(0);
     msock_puts("\r\n.\r\n");
 
     showVerbose("\r\n[C] .\r\n");
@@ -1279,30 +1255,41 @@ static int smtpMail(int sfd,char *to,char *cc,char *bcc,char *from,char *rrr,cha
         newline_before=1;
         msock_puts("\r\n"); /* RFC822 sec 3.1 */
         showVerbose("\r\n");
-        while (fgets(mbuf,sizeof(mbuf)-1,stdin) && (break_out == 0))
+        /*
+        ** Read at most sizeof(mbuf)-3 chars per chunk, so that there is always
+        ** room for the appended "\r\n" and the terminating NUL (the old code
+        ** overflowed mbuf by one byte for lines of 1022 or more chars).
+        */
+        while ((break_out == 0) && fgets(mbuf,sizeof(mbuf)-2,stdin))
         {
-            if (newline_before && *mbuf == '.')
+            int
+                len,
+                had_newline;
+
+            len=strlen(mbuf);
+            had_newline=(len > 0 && mbuf[len-1] == '\n');
+            if (had_newline)
+            {
+                mbuf[--len]='\0';
+                if (len > 0 && mbuf[len-1] == '\r')
+                    mbuf[--len]='\0';
+            }
+
+            /*
+            ** only a line consisting of a single '.' ends the input (before,
+            ** any line starting with '.' silently truncated the message)
+            */
+            if (newline_before && strcmp(mbuf,".") == 0)
             {
                 break;
             }
-            else
-            {
-                int
-                    len;
-                /* vinicio qmail fix */
-                len=strlen(mbuf);
-                if (mbuf[len-1] != '\n')
-                    strcat(mbuf,"\r\n");
-                else
-                {
-                   mbuf[--len]='\0';
-                   strcat(mbuf,"\r\n");
-                }
-                /* vinicio qmail fix */
-                msock_puts(mbuf);
-                showVerbose("[C] %s",mbuf);
-            }
-            newline_before=(*mbuf != '\0' && mbuf[strlen(mbuf)-1] == '\n');
+
+            /* vinicio qmail fix: always terminate with CRLF */
+            (void) strcat(mbuf,"\r\n");
+            msock_puts(mbuf);
+            showVerbose("[C] %s",mbuf);
+
+            newline_before=had_newline;
             if (break_out == 1)
             {
                 (void) fprintf(stderr," Breaking out\n");
@@ -1367,40 +1354,10 @@ cleanup:
     return(rc);
 }
 
-static int turn_on_raw_ssl(SOCKET sfd)
+/* SMTP over TLS from the first byte (-ssl, usually port 465) */
+static int turn_on_raw_ssl(SOCKET sfd,const char *host)
 {
-#ifdef HAVE_OPENSSL
-    int
-        rc=(-1);
-
-    SSL
-        *ssl;
-
-    ssl=msock_get_ssl();
-    if (ssl)
-    {
-        if (!SSL_set_fd(ssl,sfd))
-        {
-            errorMsg("turn_on_raw_ssl: failed to set socket %d to SSL\n",sfd);
-            return(-1);
-        }
-        /* must set back to msock's static */
-        msock_set_ssl(ssl);
-        rc=SSL_connect(ssl);
-        if (rc < 1)
-        {
-            errorMsg("turn_on_raw_ssl: SSL connection failed\n");
-            ERR_print_errors_fp(stderr);
-            return(-1);
-        }
-        print_cert_info(ssl);
-        /* tell msock everything is ssl after that */
-        msock_turn_ssl_on();
-        rc=0;
-        return(0);
-    }
-#endif /* HAVE_OPENSSL */
-    return(-1);
+    return(tls_handshake(sfd,host));
 }
 
 /* It's stupid, I need to change all the args to a struct, one of those 
@@ -1502,7 +1459,14 @@ int send_the_mail(char *from,char *to,char *cc,char *bcc,char *sub,
 
     if (g_do_ssl) /* smtp.gmail:465 supports it for example */
     {
-        turn_on_raw_ssl(sfd);
+        /* never fall back to plain text if the TLS handshake fails */
+        rc=turn_on_raw_ssl(sfd,smtp_server);
+        if (rc != 0)
+        {
+            errorMsg("Could not establish TLS connection (-ssl), aborting");
+            rc=(-1);
+            goto cleanup;
+        }
     }
 
     /* read greeting */
@@ -1510,21 +1474,44 @@ int send_the_mail(char *from,char *to,char *cc,char *bcc,char *sub,
     if (rc < 0)
         goto cleanup;
 
-    /* say HELO/EHLO */
-    say_helo(helo_domain);
+    /* STARTTLS is only announced in the EHLO response */
+    if (g_do_starttls)
+        s_esmtp=1;
 
-    /* check if the server supports STARTTLS or TLS */
+    /* say HELO/EHLO */
+    rc=say_helo(helo_domain);
+
+    /*
+    ** -starttls is mandatory: if the server does not offer STARTTLS or the
+    ** TLS handshake fails, we must NOT continue unencrypted, otherwise the
+    ** credentials and the mail would be sent in clear text (downgrade attack,
+    ** e.g. a man-in-the-middle removing "STARTTLS" from the EHLO response).
+    */
     if (g_do_starttls)
     {
-        if (check_server_cap("STARTTLS") ||
-            check_server_cap("TLS"))
+        if (rc != 0 ||
+            (check_server_cap("STARTTLS") == NULL &&
+             check_server_cap("TLS") == NULL))
         {
-            rc=smtp_start_tls(sfd);
-            if (rc == 0)
-            {
-               /* send HELO again */
-                say_helo(helo_domain);
-            }
+            errorMsg("Server does not offer STARTTLS. Refusing to continue "
+                     "unencrypted (-starttls was requested)");
+            rc=(-1);
+            goto cleanup;
+        }
+        rc=smtp_start_tls(sfd,smtp_server);
+        if (rc != 0)
+        {
+            errorMsg("STARTTLS failed. Refusing to continue unencrypted");
+            rc=(-1);
+            goto cleanup;
+        }
+        /* send EHLO again over the encrypted connection (RFC 3207) */
+        rc=say_helo(helo_domain);
+        if (rc != 0)
+        {
+            errorMsg("EHLO after STARTTLS failed");
+            rc=(-1);
+            goto cleanup;
         }
     }
 
@@ -1585,7 +1572,7 @@ int send_the_mail(char *from,char *to,char *cc,char *bcc,char *sub,
         }
         memset(buf,0,sizeof(buf));
         (void) snprintf(buf,sizeof(buf)-1,"%s\r\n",cmd5);
-        showVerbose("[C] %s",buf);
+        showVerbose("[C] <CRAM-MD5 response hidden>\r\n");
         msock_puts(buf);
         read_smtp_line();
         if (smtp_code != 235)
@@ -1673,7 +1660,7 @@ int send_the_mail(char *from,char *to,char *cc,char *bcc,char *sub,
 
         memset(buf,0,sizeof(buf));
         (void) snprintf(buf,sizeof(buf)-1,"%s\r\n",b64);
-        showVerbose("[C] %s",buf);
+        showVerbose("[C] <password hidden>\r\n");
         msock_puts(buf);
 
         read_smtp_line();
@@ -1739,7 +1726,7 @@ int send_the_mail(char *from,char *to,char *cc,char *bcc,char *sub,
 
         (void) snprintf(buf,sizeof(buf)-1,"AUTH PLAIN %s\r\n",(char *) b64);
 
-        showVerbose("[C] %s",buf);
+        showVerbose("[C] AUTH PLAIN <credentials hidden>\r\n");
         msock_puts(buf);
 
         read_smtp_line();
@@ -1834,10 +1821,6 @@ int show_smtp_info(char *smtp_server,int port,char *domain)
     int
         fd,
         rc = (-1);
-#ifdef HAVE_OPENSSL
-    SSL
-        *ssl=NULL;
-#endif /* HAVE_OPENSSL */
 
     g_verbose=1;
     print_info("Connecting to SMTP server: %s at Port: %d\n",smtp_server,port);
@@ -1853,28 +1836,9 @@ int show_smtp_info(char *smtp_server,int port,char *domain)
 #ifdef HAVE_OPENSSL
     if (g_do_ssl)
     {
-        ssl=msock_get_ssl();
-        if (ssl)
-        {
-            if (!SSL_set_fd(ssl,fd))
-            {
-                errorMsg("failed to set socket to SSL\n");
-                goto ExitProcessing;
-            }
-            /* must set back to msock's static */
-            msock_set_ssl(ssl);
-            rc=SSL_connect(ssl);
-            if (rc < 1)
-            {
-                errorMsg("SSL connection failed\n");
-                ERR_print_errors_fp(stderr);
-                goto ExitProcessing;
-            }
-            print_cert_info(ssl);
-            /* tell msock everything is ssl after that */
-            msock_turn_ssl_on();
-            rc=0;
-        }
+        rc=tls_handshake(fd,smtp_server);
+        if (rc != 0)
+            goto ExitProcessing;
     }
 #endif /* HAVE_OPENSSL */
 
@@ -1893,7 +1857,7 @@ int show_smtp_info(char *smtp_server,int port,char *domain)
     if (check_server_cap("STARTTLS") ||
         check_server_cap("TLS"))
     {
-        rc=smtp_start_tls(fd);
+        rc=smtp_start_tls(fd,smtp_server);
         if (rc == 0)
             say_helo(domain);
         else

@@ -676,19 +676,89 @@ int msock_gets(char *str,size_t count, int read_timeout)
 
 /* must be called after msock_set_socket() */
 /* must be called after msock_set_ssl() if SSL is on */
-int msock_puts(char *str)
+/*
+** DATA mode (between "354" and the terminating "."), see RFC 5321:
+**  - dot-stuffing (section 4.5.2): a '.' at the start of a line is doubled.
+**    Without it a line "." in the body ends the mail early, and the rest of
+**    the body would be executed by the server as SMTP commands.
+**  - line ending normalization (section 2.3.8): a bare LF is sent as CRLF,
+**    so that the server and mailsend agree on where a line (and therefore
+**    the mail) ends ("SMTP smuggling", e.g. "\n.\r\n" or "\n.\n").
+*/
+static int s_data_mode = 0;
+static int s_at_line_start = 1;
+static int s_last_was_cr = 0;
+
+void msock_set_data_mode(int on)
 {
+    s_data_mode = on;
+    s_at_line_start = 1;
+    s_last_was_cr = 0;
+}
+
+/* write count bytes, return count on success, <= 0 on failure */
+static int msock_write_raw(char *str, size_t count)
+{
+    if (count == 0)
+        return(0);
     if (! msock_is_ssl_on())
     {
-        return(sockPuts(msock_get_socket(),str));
+        return(sockWrite(msock_get_socket(),str,count));
     }
-    else
-    {
 #ifdef HAVE_OPENSSL
-        return(sockPutsSSL(msock_get_ssl(),str));
-#endif /* HAVE_OPENSSL */
-    }
+    return(sockWriteSSL(msock_get_ssl(),str,count));
+#else
     return(-1);
+#endif /* HAVE_OPENSSL */
+}
+
+int msock_puts(char *str)
+{
+    size_t
+        len;
+    char
+        *seg,
+        *p;
+
+    if (str == NULL)
+        return(-1);
+
+    len = strlen(str);
+    if (! s_data_mode)
+    {
+        return(msock_write_raw(str,len));
+    }
+
+    seg = str;
+    for (p = str; *p != '\0'; p++)
+    {
+        if (*p == '\n' && ! s_last_was_cr)
+        {
+            /* bare LF: write everything before it, then CR (LF follows) */
+            if (p > seg && msock_write_raw(seg, (size_t) (p - seg)) <= 0)
+                return(-1);
+            if (msock_write_raw("\r", 1) <= 0)
+                return(-1);
+            seg = p;
+        }
+        else if (s_at_line_start && *p == '.')
+        {
+            /* write everything up to and including this dot, then one more */
+            if (msock_write_raw(seg, (size_t) (p - seg + 1)) <= 0)
+                return(-1);
+            if (msock_write_raw(".", 1) <= 0)
+                return(-1);
+            seg = p + 1;
+        }
+        s_last_was_cr = (*p == '\r');
+        s_at_line_start = (*p == '\n');
+    }
+    if (p > seg)
+    {
+        if (msock_write_raw(seg, (size_t) (p - seg)) <= 0)
+            return(-1);
+    }
+    return((int) len);
 }
 void msock_close_socket(SOCKET fd)
 {

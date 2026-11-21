@@ -72,7 +72,9 @@ static void usage(void)
 "  -rrr email_address    - request read receipts to this address",
 "  -rp                   - return-path address",
 "  -ssl                  - SMTP over SSL",
-"  -starttls             - use STARTTLS if the server supports it",
+"  -starttls             - use STARTTLS (abort if not possible)",
+"  -cafile file.pem      - verify the server certificate with these CAs",
+"  -no-verify            - do not verify the server certificate (insecure)",
 "  -auth                 - try CRAM-MD5,LOGIN,PLAIN in that order",
 "  -auth-cram-md5        - use AUTH CRAM-MD5 authentication",
 "  -auth-plain           - use AUTH PLAIN authentication",
@@ -185,6 +187,91 @@ static void show_examplesX(void)
 }
 #endif /* if 0 */
 
+/*
+** Header/command injection protection: values that end up in SMTP commands
+** or mail headers must not contain CR or LF. Otherwise e.g. a subject
+** "x\r\nBcc: someone" taken from a script variable would add headers or
+** recipients, or an address "a@b\r\nRCPT TO:<c@d>" would add SMTP commands.
+** returns 0 if ok, -1 (after an error message) otherwise
+*/
+static int check_no_crlf(const char *value,const char *what)
+{
+    if (value != NULL && strpbrk(value,"\r\n") != NULL)
+    {
+        errorMsg("Line breaks (CR/LF) are not allowed in %s",what);
+        return(-1);
+    }
+    return(0);
+}
+
+static int check_attachment_list(Sll *list,const char *what)
+{
+    Sll
+        *l;
+    Attachment
+        *a;
+    int
+        err = 0;
+    for (l = list; l; l = l->next)
+    {
+        a = (Attachment *) l->data;
+        if (a == NULL)
+            continue;
+        err |= check_no_crlf(a->attachment_name,what);
+        err |= check_no_crlf(a->mime_type,what);
+        err |= check_no_crlf(a->charset,what);
+        err |= check_no_crlf(a->content_id,what);
+        err |= check_no_crlf(a->content_transfer_encoding,what);
+        err |= check_no_crlf(a->content_disposition,what);
+    }
+    return(err ? -1 : 0);
+}
+
+static int check_all_for_crlf(char *from,char *sub,char *smtp_server,
+                              char *helo_domain,char *rt,char *rrr,
+                              char *return_path_addr)
+{
+    Sll
+        *l;
+    Address
+        *ad;
+    int
+        err = 0;
+
+    err |= check_no_crlf(from,"the sender address (-f)");
+    err |= check_no_crlf(sub,"the subject (-sub)");
+    err |= check_no_crlf(smtp_server,"the SMTP server name (-smtp)");
+    err |= check_no_crlf(helo_domain,"the domain (-d)");
+    err |= check_no_crlf(rt,"the Reply-To address (-rt)");
+    err |= check_no_crlf(rrr,"the read receipt address (-rrr)");
+    err |= check_no_crlf(return_path_addr,"the return path (-rp)");
+    err |= check_no_crlf(g_from_name,"the sender name (-name)");
+    err |= check_no_crlf(g_charset,"the character set (-cs)");
+    err |= check_no_crlf(g_content_type,"the content type (-content-type)");
+    err |= check_no_crlf(g_mime_type,"the MIME type (-mime-type)");
+    err |= check_no_crlf(g_content_id,"the content id (-content-id)");
+    err |= check_no_crlf(g_content_transfer_encoding,"the encoding (-enc-type)");
+    err |= check_no_crlf(g_attach_name,"the attachment name (-aname)");
+    err |= check_no_crlf(getenv("NOTIFY_RCPT"),"NOTIFY_RCPT");
+
+    /* -t, -cc, -bcc and the addresses entered interactively */
+    for (l = getAddressList(); l; l = l->next)
+    {
+        ad = (Address *) l->data;
+        if (ad != NULL)
+            err |= check_no_crlf(ad->address,"an e-mail address");
+    }
+    for (l = get_custom_header_list(); l; l = l->next)
+        err |= check_no_crlf((char *) l->data,"a custom header (-H)");
+
+    err |= check_attachment_list(get_attachment_list(),"an attachment (-attach)");
+    err |= check_attachment_list(get_oneline_attachment_list(),"a -M part");
+    err |= check_attachment_list(get_embed_image_attachment_list(),"an embedded image");
+    err |= check_attachment_list(get_msg_body_attachment_list(),"the message body (-msg-body)");
+
+    return(err ? -1 : 0);
+}
+
 int main(int argc,char **argv)
 {
     char
@@ -237,6 +324,8 @@ int main(int argc,char **argv)
     g_auth_login=0;
     g_do_ssl=0;
     g_do_starttls=0;
+    g_tls_verify=1; /* verify the server certificate by default */
+    memset(g_cafile,0,sizeof(g_cafile));
     g_log_fp = NULL;
     g_show_attachment_in_log = 0;
     g_use_protocol = MSOCK_USE_AUTO; /* detect IPv4 or IPv6 */
@@ -411,7 +500,21 @@ int main(int argc,char **argv)
 
             case 'c':
             {
-                if (strncmp("cc",option+1,2) == 0)
+                if (strcmp("cafile",option+1) == 0)
+                {
+                    if (*option == '-')
+                    {
+                        i++;
+                        if (i == argc)
+                        {
+                            errorMsg("Missing CA file with -cafile");
+                            rc = 1;
+                            goto ExitProcessing;
+                        }
+                        mutilsSafeStrcpy(g_cafile,argv[i],sizeof(g_cafile)-1);
+                    }
+                }
+                else if (strncmp("cc",option+1,2) == 0)
                 {
                     if (*option == '-')
                     {
@@ -878,7 +981,14 @@ int main(int argc,char **argv)
 
             case 'n':
             {
-                if (strncmp("name",option+1,3) == 0)
+                if (strcmp("no-verify",option+1) == 0)
+                {
+                    if (*option == '-')
+                    {
+                        g_tls_verify=0;
+                    }
+                }
+                else if (strncmp("name",option+1,3) == 0)
                 {
                     if (*option == '-')
                     {
@@ -1229,7 +1339,13 @@ int main(int argc,char **argv)
     }
 #endif /* HAVE_OPENSSL */
 
-    initialize_openssl(cipher);
+    /* the TLS setup (CA store) is only needed when TLS can be used */
+    if ((g_do_ssl || g_do_starttls || smtp_info) &&
+        initialize_openssl(cipher) != 0)
+    {
+        rc = 1;
+        goto ExitProcessing;
+    }
 
     if (port == -1)
         port=MAILSEND_SMTP_PORT;
@@ -1383,6 +1499,14 @@ int main(int argc,char **argv)
                 goto ExitProcessing;
             }
         }
+    }
+
+    /* reject CR/LF (header/command injection) */
+    if (check_all_for_crlf(from,sub,smtp_server,helo_domain,rt,rrr,
+                           return_path_addr) != 0)
+    {
+        rc = 1;
+        goto ExitProcessing;
     }
 
     rc=validateMusts(from,save_to,smtp_server,helo_domain);

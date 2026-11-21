@@ -160,6 +160,26 @@ char *check_server_cap(char *what)
     return(NULL);
 }
 
+static void free_cap(void **data)
+{
+    if (data && *data)
+    {
+        (void) free(*data);
+        *data = NULL;
+    }
+}
+
+/*
+** Forget all server capabilities. Must be called after STARTTLS: the
+** capabilities received over the unencrypted connection can not be trusted
+** and are replaced by the ones from the new EHLO (RFC 3207, section 4.2).
+*/
+void clear_server_caps(void)
+{
+    destroyNodes(&server_caps,free_cap);
+    server_caps = NULL;
+}
+
 /* add server capabilities to our list */
 int add_server_cap_to_list(char *cap)
 {

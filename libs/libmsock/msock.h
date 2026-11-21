@@ -78,6 +78,7 @@ void   msock_turn_ssl_off(void);
 int    msock_is_ssl_on(void);
 int    msock_gets(char *buf,size_t bufsiz, int connect_timeout);
 int    msock_puts(char *str);
+void   msock_set_data_mode(int on);
 void   msock_close_socket(SOCKET fd);
 void   msock_close(void);
 void   msock_make_socket_nonblocking(SOCKET sock_fd);

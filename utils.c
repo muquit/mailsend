@@ -434,39 +434,185 @@ int get_filepath_mimetype(char *str,char *filepath,int fp_size,char *mype_type,i
     return(rc);
 }
 
-void initialize_openssl(char *cipher)
+/*
+** Create the SSL context and the SSL object.
+**
+** Unless -no-verify is given, the server certificate is verified:
+**   - with -cafile <file>: against the CA certificates in that PEM file
+**   - on Windows (OpenSSL >= 3.2): against the Windows certificate store
+**     ("org.openssl.winstore:"), additionally OpenSSL's default paths
+**   - elsewhere: against OpenSSL's default CA paths
+**
+** returns 0 on success, -1 on failure
+*/
+int initialize_openssl(char *cipher)
 {
 #ifdef HAVE_OPENSSL
-    static const char rnd_seed[]="my huge entropy for rng.. blah";
     SSL_CTX *ssl_ctx=(SSL_CTX *) NULL;
     SSL *ssl=NULL;
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
     SSL_library_init();
     SSL_load_error_strings();
-    RAND_seed(rnd_seed,sizeof(rnd_seed));
     OpenSSL_add_all_algorithms();
+#endif
     ssl_ctx=SSL_CTX_new(SSLv23_client_method());
     if (ssl_ctx == NULL)
     {
         errorMsg("Could not create SSL context\n");
-        return;
+        return(-1);
     }
     if (cipher)
     {
         if (!SSL_CTX_set_cipher_list(ssl_ctx,cipher))
         {
             errorMsg("Could not set cipher list %s\n",cipher);
-            return;
+            return(-1);
         }
     }
+
+    if (g_tls_verify)
+    {
+        SSL_CTX_set_verify(ssl_ctx,SSL_VERIFY_PEER,NULL);
+        if (*g_cafile != '\0')
+        {
+            if (!SSL_CTX_load_verify_locations(ssl_ctx,g_cafile,NULL))
+            {
+                errorMsg("Could not load CA certificates from file: %s",
+                         g_cafile);
+                ERR_print_errors_fp(stderr);
+                return(-1);
+            }
+            showVerbose("Using CA certificates from: %s\n",g_cafile);
+        }
+        else
+        {
+#if defined(WINNT) && OPENSSL_VERSION_NUMBER >= 0x30200000L
+            if (!SSL_CTX_load_verify_store(ssl_ctx,"org.openssl.winstore:"))
+            {
+                errorMsg("Could not load the Windows certificate store. "
+                         "Use -cafile <file.pem>");
+                ERR_print_errors_fp(stderr);
+                return(-1);
+            }
+            showVerbose("Using the Windows certificate store for verification\n");
+#endif
+            /* OpenSSL defaults (SSL_CERT_FILE / SSL_CERT_DIR etc.) */
+            (void) SSL_CTX_set_default_verify_paths(ssl_ctx);
+            ERR_clear_error();
+        }
+    }
+    else
+    {
+        SSL_CTX_set_verify(ssl_ctx,SSL_VERIFY_NONE,NULL);
+    }
+
     ssl=SSL_new(ssl_ctx);
     if (ssl == NULL)
     {
         errorMsg("SSL_new() failed\n");
-        return;
+        return(-1);
     }
     /* set ssl to msock's static */
     msock_set_ssl(ssl);
 
+#endif /* HAVE_OPENSSL */
+    return(0);
+}
+
+/*
+** Perform the TLS handshake on an already connected socket (used for -ssl
+** as well as for STARTTLS). Sends SNI and, if verification is on, checks the
+** host name / IP address in the server certificate.
+**
+** returns 0 on success, -1 on failure
+*/
+int tls_handshake(SOCKET sfd,const char *host)
+{
+#ifdef HAVE_OPENSSL
+    SSL
+        *ssl;
+    int
+        is_ip = 0,
+        rc;
+    long
+        vr;
+
+    ssl=msock_get_ssl();
+    if (ssl == NULL)
+    {
+        errorMsg("TLS is not initialized");
+        return(-1);
+    }
+    if (!SSL_set_fd(ssl,(int) sfd))
+    {
+        errorMsg("Failed to attach socket to TLS");
+        return(-1);
+    }
+
+    if (host != NULL && *host != '\0')
+    {
+        /* X509_VERIFY_PARAM_set1_ip_asc() only succeeds for IP addresses */
+        if (g_tls_verify)
+        {
+            is_ip = X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl),host);
+            if (!is_ip)
+            {
+                ERR_clear_error();
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+                if (!SSL_set1_host(ssl,host))
+#else
+                if (!X509_VERIFY_PARAM_set1_host(SSL_get0_param(ssl),host,0))
+#endif
+                {
+                    errorMsg("Could not set expected host name %s",host);
+                    return(-1);
+                }
+            }
+        }
+        else
+        {
+            is_ip = (strspn(host,"0123456789.") == strlen(host) ||
+                     strchr(host,':') != NULL);
+        }
+        /* SNI: only for host names, not for IP addresses (RFC 6066) */
+        if (!is_ip)
+        {
+            (void) SSL_set_tlsext_host_name(ssl,host);
+        }
+    }
+
+    /* must set back to msock's static */
+    msock_set_ssl(ssl);
+    rc=SSL_connect(ssl);
+    if (rc < 1)
+    {
+        vr = SSL_get_verify_result(ssl);
+        if (g_tls_verify && vr != X509_V_OK)
+        {
+            errorMsg("TLS certificate verification failed for %s: %s\n"
+                     "       Use -cafile <file.pem> to trust a specific CA, or "
+                     "-no-verify (insecure) to skip the check",
+                     host ? host : "server",
+                     X509_verify_cert_error_string(vr));
+        }
+        else
+        {
+            errorMsg("TLS handshake failed");
+            ERR_print_errors_fp(stderr);
+        }
+        return(-1);
+    }
+    if (!g_tls_verify)
+    {
+        showVerbose("WARNING: server certificate NOT verified (-no-verify)\n");
+    }
+    print_cert_info(ssl);
+    /* tell msock everything is ssl after that */
+    msock_turn_ssl_on();
+    return(0);
+#else
+    errorMsg("Not compiled with OpenSSL, TLS is not available");
+    return(-1);
 #endif /* HAVE_OPENSSL */
 }
 
@@ -891,12 +1037,12 @@ char *encode_cram_md5(char *challenge,char *user,char *secret)
     {
         (void) sprintf(hex+2*i,"%02x",hmac_md5[i]);
     }
-    showVerbose("HMAC-MD5 of challenge: %s\n",hex);
 
     (void) snprintf(buf,sizeof(buf)-1,"%s %s",user,hex);
-    showVerbose("base64 encode: %s\n",buf);
-    showVerbose("Taking base64 of \"%s\"\n",buf);
-    /* base64 encode "user hex_digest" */
+    /*
+    ** base64 encode "user hex_digest". Neither the digest nor the response is
+    ** logged: together with the challenge they allow offline password guessing.
+    */
 #if 0
     b64=mutils_encode_base64((unsigned char *) buf,strlen(buf),&b64len);
     if (b64len <= 0)
@@ -908,10 +1054,9 @@ char *encode_cram_md5(char *challenge,char *user,char *secret)
     b64 = mutils_encode_base64_noformat(buf,strlen(buf));
     if (b64 == NULL)
     {
-        errorMsg("Could not base64 encode: %s",buf);
+        errorMsg("Could not base64 encode the CRAM-MD5 response");
         return (NULL);
     }
-    showVerbose("base64: %s\n",b64);
 
     return(b64);
 }

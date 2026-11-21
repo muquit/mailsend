@@ -154,6 +154,8 @@ EXTERN int  g_read_timeout;
 EXTERN int  g_wait_for_cr;
 EXTERN int  g_do_ssl;
 EXTERN int  g_do_starttls;
+EXTERN int  g_tls_verify;                 /* 1: verify server certificate (default) */
+EXTERN char g_cafile[MUTILS_PATH_MAX];    /* optional CA bundle (PEM) */
 EXTERN int  g_quiet;
 EXTERN int  g_do_auth;
 EXTERN int  g_esmtp;
@@ -260,6 +262,7 @@ void        printAddressList(void);
 void        print_server_caps(void);
 void        print_one_lines(void);
 char        *check_server_cap(char *what);
+void        clear_server_caps(void);
 int         read_smtp_line(void);
 int         read_smtp_multi_lines(void);
 int         show_smtp_info(char *smtp_server,int port,char *domain);
@@ -311,7 +314,8 @@ int         rfc822_date(time_t when,char *datebuf,int bufsiz);
 
 void        openssl_init_init_SSLLibrary(void);
 int         do_tls(int sfd);
-void        initialize_openssl(char *cipher);
+int         initialize_openssl(char *cipher);
+int         tls_handshake(SOCKET sfd,const char *host);
 char        *encode_cram_md5(char *challenge,char *user,char *pass);
 int         guess_file_type(char *path,unsigned int *flag);
 void        generate_encrypted_password(const char *plaintext);
