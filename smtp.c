@@ -647,7 +647,7 @@ int include_msg_body(void)
 
     (void) snprintf(buf,bufsz,"\r\n\r\n");
     msock_puts(buf);
-    showVerbose(buf);
+    showVerbose("%s",buf);
     return(0);
 }
 
@@ -899,7 +899,7 @@ int process_attachments(const char *boundary)
     
     (void) snprintf(buf,sizeof(buf)-1,"\r\n--%s--\r\n",boundary);
     msock_puts(buf);
-    showVerbose(buf);
+    showVerbose("%s",buf);
 
     return(0);
 }
@@ -1055,7 +1055,7 @@ static void print_end_boundary(const char *boundary)
     {
         (void) snprintf(buf,sizeof(buf)-1,"\r\n--%s--\r\n",boundary);
         msock_puts(buf);
-        showVerbose(buf);
+        showVerbose("%s",buf);
         return;
     }
     /* process_attachments(boundary) already printed the end bounday */
@@ -1106,7 +1106,7 @@ static int smtpMail(int sfd,char *to,char *cc,char *bcc,char *from,char *rrr,cha
 
         msock_puts(buf);
 
-        showVerbose(buf);
+        showVerbose("%s",buf);
     }
 
     /* headers */
@@ -1127,7 +1127,7 @@ static int smtpMail(int sfd,char *to,char *cc,char *bcc,char *from,char *rrr,cha
         }
         msock_puts(buf);
 
-        showVerbose(buf);
+        showVerbose("%s",buf);
     }
 
     if (add_dateh)
@@ -1143,7 +1143,7 @@ static int smtpMail(int sfd,char *to,char *cc,char *bcc,char *from,char *rrr,cha
             (void) snprintf(buf,sizeof(buf)-1,"Date: %s\r\n",datebuf);
             msock_puts(buf);
 
-            showVerbose(buf);
+            showVerbose("%s",buf);
         }
     }
     
@@ -1153,7 +1153,7 @@ static int smtpMail(int sfd,char *to,char *cc,char *bcc,char *from,char *rrr,cha
         (void) snprintf(buf,sizeof(buf)-1,"To: %s\r\n",to);
         msock_puts(buf);
 
-        showVerbose(buf);
+        showVerbose("%s",buf);
 
     }
 
@@ -1162,7 +1162,7 @@ static int smtpMail(int sfd,char *to,char *cc,char *bcc,char *from,char *rrr,cha
         memset(buf,0,sizeof(buf));
         (void) snprintf(buf,sizeof(buf)-1,"Cc: %s\r\n",cc);
         msock_puts(buf);
-        showVerbose(buf);
+        showVerbose("%s",buf);
     }
 
     /*
@@ -1172,7 +1172,7 @@ static int smtpMail(int sfd,char *to,char *cc,char *bcc,char *from,char *rrr,cha
         (void) snprintf(buf,sizeof(buf)-1,"Bcc: %s\r\n",bcc);
         msock_puts(buf);
 
-        showVerbose(buf);
+        showVerbose("%s",buf);
     }
     */
 
@@ -1181,7 +1181,7 @@ static int smtpMail(int sfd,char *to,char *cc,char *bcc,char *from,char *rrr,cha
         memset(buf,0,sizeof(buf));
         (void) snprintf(buf,sizeof(buf)-1,"Reply-To: %s\r\n",rt);
         msock_puts(buf);
-        showVerbose(buf);
+        showVerbose("%s",buf);
 
     }
     if (rrr != NULL)
@@ -1189,7 +1189,7 @@ static int smtpMail(int sfd,char *to,char *cc,char *bcc,char *from,char *rrr,cha
         memset(buf,0,sizeof(buf));
         (void) snprintf(buf,sizeof(buf)-1,"Disposition-Notification-To: %s\r\n",rrr);
         msock_puts(buf);
-        showVerbose(buf);
+        showVerbose("%s",buf);
     }
 
     /* add custom headers if any. No verification is done */
@@ -1206,7 +1206,7 @@ static int smtpMail(int sfd,char *to,char *cc,char *bcc,char *from,char *rrr,cha
                 {
                     msock_puts((char *) l->data);
                     msock_puts("\r\n");
-                    showVerbose((char *) l->data);
+                    showVerbose("%s",(char *) l->data);
                     showVerbose("\r\n");
                 }
             }
@@ -1217,12 +1217,12 @@ static int smtpMail(int sfd,char *to,char *cc,char *bcc,char *from,char *rrr,cha
     memset(buf,0,sizeof(buf));
     (void) snprintf(buf,sizeof(buf)-1,"X-Mailer: %s (%s)\r\n",MAILSEND_VERSION,os);
     msock_puts(buf);
-    showVerbose(buf);
+    showVerbose("%s",buf);
 
     memset(buf,0,sizeof(buf));
     (void) snprintf(buf,sizeof(buf)-1,"X-Copyright: %s\r\n",NO_SPAM_STATEMENT);
     msock_puts(buf);
-    showVerbose(buf);
+    showVerbose("%s",buf);
 
     if (is_mime)
     {
