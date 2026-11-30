@@ -34,7 +34,7 @@
 #include <io.h>
 #include <share.h>
 #include <direct.h>
-#include <Winsock2.h> /* for timeval */
+#include <winsock2.h> /* for timeval */
 #define ftruncate chsize
 
 #ifdef getcwd

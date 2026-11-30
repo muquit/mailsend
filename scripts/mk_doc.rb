@@ -30,7 +30,7 @@ class MakeMailsendPod
   end
 
   def check_binary
-    if !File.exists?("#{PROG}")
+    if !File.exist?("#{PROG}")
       log "#{PROG} does not exist. exiting"
       exit
     end
@@ -41,6 +41,8 @@ class MakeMailsendPod
     ex = `#{PROG} -ex`
     f = File.open(Dir.pwd + "/doc/mailsend.pod", "w")
     f.puts <<EOD
+=encoding utf8
+
 =head1 NAME
 
 mailsend - A command line program to send mail via SMTP protocol

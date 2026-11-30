@@ -41,11 +41,11 @@
 
 #define MFL __FILE__,__LINE__
 
-#define MAILSEND_VERSION    "@(#) mailsend v1.20b2"
+#define MAILSEND_VERSION    "@(#) mailsend v1.20"
 #define MAILSEND_PROG       "mailsend"
 #define MAILSEND_AUTHOR     "muquit@muquit.com"
 #define MAILSEND_URL        "http://www.muquit.com/"
-#define NO_SPAM_STATEMENT   "BSD. It is illegal to use this software for Spamming"
+#define NO_SPAM_STATEMENT   "MIT. It is illegal to use this software for Spamming"
 
 #define MAILSEND_SMTP_PORT  25
 #define MAILSEND_DEF_SUB    ""
@@ -334,9 +334,9 @@ int         include_msg_body(void);
 int         include_image(void);
 void        show_examples(void);
 char        *get_mime_type(char *path);
+void        show_mime_types(void);
 #ifdef HAVE_OPENSSL
 void        print_cert_info(SSL *ssl);
-void        show_mime_types(void);
 #endif /* HAVE_OPENSSL */
 
 #endif /* ! MAIL_SEND_H */

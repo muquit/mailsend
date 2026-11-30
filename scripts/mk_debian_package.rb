@@ -63,7 +63,7 @@ Description: Send mail via SMTP protocol
  STARTTLS and SMTP over SSL is also supported.  It was originally written 
  for Microsoft Windows but later on ported to Linux/Unix. The Homepage of
  mailsend is at: http://muquit.com/muquit/software/mailsend/mailsend.html
- License is BSD.
+ License is MIT.
 
 
 EOD
@@ -81,10 +81,9 @@ mailsend
 
 Copyright #{year} Muhammad Muquit <muquit@muquit.com>
 
-License: BSD
+License: MIT
 
-On Debian systems, the full text of the BSD can be found at
-/usr/share/common-licenses/BSD
+The full license text is in the file LICENSE.txt of the source distribution.
 
 EOD
     f.close

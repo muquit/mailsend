@@ -7,6 +7,9 @@
 */
 
 #include "mutils.h"
+#ifndef WINNT
+#include <sys/time.h>   /* gettimeofday(), needed by newer compilers */
+#endif /* WINNT */
 
 /* returns 0 on success, -1 on failure */
 int mutils_time_now(MutilsTime *mt)

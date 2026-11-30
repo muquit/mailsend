@@ -56,6 +56,9 @@ OBJS = main.o smtp.o utils.o setget.o examples.o
 	rm -f $@
 	$(CC) $(CFLAGS) -c $*.c
 
+# targets are not files, even if a file or directory with the same name exists
+.PHONY: all install installdirs install-bin install-man deb help usage docs ex libmsock libmutils libsll mlibs clean win64_mingw win32_mingw mingw release check_github_token
+
 all: $(PROGNAME)
 
 
@@ -80,11 +83,60 @@ deb:
 help:
 	@echo "make         - to compile"
 	@echo "make install - to install"
-	@echo "make docs    - generate document"
+	@echo "make usage   - generate doc/usage.md from mailsend -h"
+	@echo "make docs    - generate usage, README.md, ChangeLog.md, man page"
 	@echo "make deb     - create debian package"
+	@echo "make win64_mingw - cross compile mailsend.exe (64 bit) with MinGW-w64"
+	@echo "make win32_mingw - cross compile mailsend32.exe (32 bit) with MinGW-w64"
+	@echo "make mingw       - build both, zip them, write VERSION and release_notes.md"
+	@echo "make release     - publish ./bin to GitHub with go-xbuild-go (after make mingw)"
+	@echo "                   OpenSSL is built once in MINGW_WORKDIR64=$(MINGW_WORKDIR64)"
+	@echo "                   and MINGW_WORKDIR32=$(MINGW_WORKDIR32)"
 
-docs:
+# Cross compile for Windows with MinGW-w64, see doc/compiling.md.
+# OpenSSL is downloaded and built only once, in these directories
+MINGW_WORKDIR64 = $(HOME)/.mailsend-mingw-build64
+MINGW_WORKDIR32 = $(HOME)/.mailsend-mingw-build32
+
+win64_mingw:
+	./scripts/mk_mingw.sh $(MINGW_WORKDIR64)
+
+win32_mingw:
+	./scripts/mk_mingw.sh -32 $(MINGW_WORKDIR32)
+
+# build both, one after the other (they share the object file names, do not
+# use make -j on this), zip them and copy to ./bin for a release
+mingw:
+	rm -f release_notes.md
+	$(MAKE) win64_mingw
+	$(MAKE) win32_mingw
+	./scripts/mk_win_release.sh
+
+# create the GitHub release from ./bin, VERSION and release_notes.md. Needs
+# GITHUB_TOKEN, gh and go-xbuild-go. Run 'make mingw' first and review
+# release_notes.md. This publishes, it is not undone by 'make clean'.
+release: check_github_token
+	@test -f release_notes.md -a -f VERSION -a -d bin || \
+		{ echo "run 'make mingw' first"; exit 1; }
+	go-xbuild-go --release -skip-brew -skip-brew-push
+
+# check if GITHUB_TOKEN is valid
+check_github_token:
+	@test -n "$(GITHUB_TOKEN)" || { echo "GITHUB_TOKEN is not set"; exit 1; }
+	@curl -s -H "Authorization: token $(GITHUB_TOKEN)" \
+		https://api.github.com/user | jq -e '{login, name, type} | select(.login != null)' || \
+		{ echo "GITHUB_TOKEN is invalid or expired"; exit 1; }
+	@curl -sI -H "Authorization: token $(GITHUB_TOKEN)" \
+		https://api.github.com/user | grep -i x-oauth-scopes
+
+# needs ./mailsend built with OpenSSL, markdown-toc-go, ruby and pod2man
+usage: $(PROGNAME)
+	@./scripts/mk_usage.sh ./$(PROGNAME)
+
+docs: usage
+	@./scripts/add_toc.sh
 	@ruby scripts/mk_doc.rb
+
 ex:
 	@ruby scripts/mk_examples.rb > examples.c
 
@@ -103,4 +155,6 @@ clean:
 	+(cd libs/libmsock && make clean)
 	+(cd libs/libmutils && make clean)
 	+(cd libs/libsll && make clean)
-	rm -f *.o *~ core $(PROGNAME)
+	rm -f *.o *~ core $(PROGNAME) mailsend.exe mailsend32.exe
+	rm -f bin/mailsend-*-windows-*.d.zip bin/mailsend-*-checksums.txt
+	-rmdir bin 2>/dev/null

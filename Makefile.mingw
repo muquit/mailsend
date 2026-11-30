@@ -1,0 +1,58 @@
+##
+# Makefile for building a static mailsend.exe with MinGW-w64
+#
+# 64 bit: make -f Makefile.mingw OPENSSL_DIR=/opt/openssl-win64
+# 32 bit: make -f Makefile.mingw CROSS=i686-w64-mingw32- OPENSSL_DIR=/opt/openssl-win32
+#         (OpenSSL configured with target "mingw" instead of "mingw64")
+# (cross compile on Linux or native with MSYS2).
+#
+# OpenSSL (>= 3.2 recommended, for the Windows certificate store) must be
+# built as static libraries for the same target, e.g.:
+#   ./Configure mingw64 no-shared --cross-compile-prefix=x86_64-w64-mingw32- \
+#               --prefix=/opt/openssl-win64 --libdir=lib
+#   make build_libs && make install_dev
+#
+# Usage:
+#   make -f Makefile.mingw OPENSSL_DIR=/opt/openssl-win64
+#   make -f Makefile.mingw clean
+##
+
+CROSS       ?= x86_64-w64-mingw32-
+CC          = $(CROSS)gcc
+STRIP       = $(CROSS)strip
+OPENSSL_DIR ?= /opt/openssl-win64
+PROGNAME    ?= mailsend.exe
+
+INCLUDES = -I. -Ilibs/libmutils -Ilibs/libmsock -Ilibs/libsll \
+           -I$(OPENSSL_DIR)/include
+DEFINES  = -DWINNT=1 -DWIN32 -DHAVE_MALLOC_H -DHAVE_STRING_H=1 \
+           -DHAVE_STDLIB_H=1 -DHAVE_FCNTL_H -DHAVE_CTYPE_H -DHAVE_MATH_H=1 \
+           -DHAVE_OPENSSL=1 -DHAVE_GETADDRINFO=1 -D_WIN32_WINNT=0x0601
+CFLAGS   = -O2 -Wall -Wno-unused-variable -Wno-unused-label \
+           -Wno-unused-but-set-variable -Wno-pointer-sign \
+           -Wno-deprecated-declarations $(INCLUDES) $(DEFINES)
+LDFLAGS  = -static -s
+LIBS     = $(OPENSSL_DIR)/lib/libssl.a $(OPENSSL_DIR)/lib/libcrypto.a \
+           -lws2_32 -lcrypt32 -luser32 -ladvapi32 -lgdi32 -lbcrypt -lshell32
+
+SRCS = main.c smtp.c utils.c setget.c examples.c \
+       libs/libsll/sll.c \
+       libs/libmsock/msock.c \
+       libs/libmutils/string.c libs/libmutils/mutils.c \
+       libs/libmutils/mutils_mime.c libs/libmutils/mutils_error.c \
+       libs/libmutils/mutils_blob.c libs/libmutils/mutils_temp.c \
+       libs/libmutils/mutils_time.c
+OBJS = $(SRCS:.c=.o)
+
+all: $(PROGNAME)
+
+$(PROGNAME): $(OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
+
+%.o: %.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+clean:
+	rm -f $(OBJS) $(PROGNAME)
+
+.PHONY: all clean

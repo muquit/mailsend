@@ -10,3 +10,4 @@ mailsend.exe
 *.lib
 *.deb
 *.gz
+bin/
